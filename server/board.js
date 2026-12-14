@@ -75,11 +75,7 @@ function buildEvent(event, players, meta, allBouts, allPicks, settings, names) {
   const pickByNumber = new Map(picks.map((pick) => [pick.pick_number, pick]));
   const boutById = new Map(bouts.map((bout) => [bout.id, bout]));
   const slots = plan.slots.map((slot) => decorateSlot(slot, pickByNumber.get(slot.pick), boutById, names));
-  const filled = slots.length > 0 && slots.every((slot) => slot.fighter);
-  let status = "not_started";
-  if (plan.blocked) status = "blocked";
-  else if (filled) status = "complete";
-  else if (event.phase === "draft" || slots.some((slot) => slot.fighter)) status = "open";
+  const status = draftStatus(event, plan, slots, bouts.length);
   const onTheClock = status === "open" ? slots.find((slot) => !slot.fighter) || null : null;
 
   const ownerKey = new Map(picks.map((pick) => [`${pick.bout_id}:${pick.side}`, pick]));
@@ -167,9 +163,12 @@ function buildEvent(event, players, meta, allBouts, allPicks, settings, names) {
     sources: event.sources ? event.sources.split("\n").filter(Boolean) : [],
     isChampionship: Boolean(event.is_championship),
     captainsLocked: Boolean(event.captains_locked),
+    draftAt: event.draft_at || null,
     draft: {
       status,
       blocked: plan.blocked,
+      seed: event.draft_seed || null,
+      order: plan.slots.filter((slot) => slot.round === 1).map((slot) => slot.playerName),
       slots: slots.map(publicSlot),
       onTheClock: onTheClock ? publicSlot(onTheClock) : null,
     },
@@ -177,6 +176,19 @@ function buildEvent(event, players, meta, allBouts, allPicks, settings, names) {
     scores,
     night,
   };
+}
+
+function draftStatus(event, plan, slots, boutCount) {
+  const filled = slots.length > 0 && slots.every((slot) => slot.fighter);
+  if (plan.blocked) return "blocked";
+  if (filled) return "complete";
+  if (slots.some((slot) => slot.fighter)) return "open";
+  const at = event.draft_at ? Date.parse(event.draft_at) : NaN;
+  if (Number.isFinite(at) && at > Date.now()) return "scheduled";
+  const fighters = boutCount * 2;
+  if (event.phase === "setup" && fighters < plan.slots.length) return "not_started";
+  if (event.phase === "draft" || event.phase === "setup") return "open";
+  return "not_started";
 }
 
 function decorateSlot(slot, pick, boutById, names) {

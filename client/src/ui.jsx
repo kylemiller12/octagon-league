@@ -33,8 +33,38 @@ export function formatDate(iso) {
   });
 }
 
+export function formatWhen(iso) {
+  if (!iso) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(new Date(iso));
+}
+
+export function chicagoLocalInput(iso) {
+  if (!iso) return "";
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Chicago",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(iso)).map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
 export function phaseLabel(event) {
   if (!event) return "";
+  if (event.draft?.status === "scheduled") return "Draft scheduled";
   if (event.draft.status === "complete" && event.phase === "ready") return "Draft complete";
   return {
     setup: "Building card",
@@ -46,15 +76,22 @@ export function phaseLabel(event) {
   }[event.phase] || event.phase;
 }
 
-export function Countdown({ iso }) {
+export function Countdown({ iso, label = "Countdown to the main card", done = "Fight night", onDone }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+  useEffect(() => {
+    if (!iso || !onDone) return undefined;
+    const delay = new Date(iso).getTime() - Date.now();
+    if (delay <= 0) return undefined;
+    const id = setTimeout(onDone, delay + 250);
+    return () => clearTimeout(id);
+  }, [iso, onDone]);
   if (!iso) return null;
   const diff = new Date(iso).getTime() - now;
-  if (diff <= 0) return <p className="fight-night">Fight night</p>;
+  if (diff <= 0) return <p className="fight-night">{done}</p>;
   const total = Math.floor(diff / 1000);
   const parts = [
     ["Days", Math.floor(total / 86400)],
@@ -63,7 +100,7 @@ export function Countdown({ iso }) {
     ["Sec", total % 60],
   ];
   return (
-    <div className="countdown" aria-label="Countdown to the main card">
+    <div className="countdown" aria-label={label}>
       {parts.map(([label, value]) => (
         <div key={label}>
           <strong>{String(value).padStart(2, "0")}</strong>

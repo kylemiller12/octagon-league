@@ -110,6 +110,11 @@ main { padding: 0.2rem 16px 24px; }
 .countdown div { background: #070708; border-radius: 12px; padding: 8px 4px; text-align: center; }
 .countdown strong { display: block; font-family: "Oswald", sans-serif; font-size: 1.8rem; line-height: 1; }
 .countdown span { color: var(--muted); font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; }
+.order-line { margin: 8px 0 0; }
+.seed-line {
+  margin: 4px 0 14px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem; word-break: break-all;
+}
 .times { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 6px; }
 .times li, .history-scores li, .breakdown ul li { display: flex; justify-content: space-between; gap: 12px; }
 .times b { font-weight: 600; }

@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@libsql/client";
+import { resolveDraftPlan } from "./draft.js";
+import { defaultDraftAt } from "./time.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS players (
@@ -39,7 +41,10 @@ CREATE TABLE IF NOT EXISTS events (
   card_notes TEXT,
   sources TEXT,
   is_championship INTEGER NOT NULL DEFAULT 0,
-  captains_locked INTEGER NOT NULL DEFAULT 0
+  captains_locked INTEGER NOT NULL DEFAULT 0,
+  draft_seed TEXT,
+  draft_order TEXT,
+  draft_at TEXT
 );
 CREATE TABLE IF NOT EXISTS bouts (
   id INTEGER PRIMARY KEY,
@@ -111,6 +116,20 @@ async function migrate(client, wal) {
   for (const statement of SCHEMA.split(";").map((part) => part.trim()).filter(Boolean)) {
     await client.execute(statement);
   }
+  await ensureColumns(client, "events", [
+    ["draft_seed", "TEXT"],
+    ["draft_order", "TEXT"],
+    ["draft_at", "TEXT"],
+  ]);
+}
+
+async function ensureColumns(client, table, columns) {
+  const info = await client.execute(`PRAGMA table_info(${table})`);
+  const names = new Set(info.rows.map((row) => row.name ?? row[1]));
+  for (const [name, type] of columns) {
+    if (names.has(name)) continue;
+    await client.execute(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
 }
 
 export async function transaction(client, fn) {
@@ -160,6 +179,19 @@ function insertId(result) {
 }
 
 export function createRepo(client) {
+  async function draftFieldsForInsert(row) {
+    let draftSeed = row.draft_seed ?? null;
+    let draftOrder = row.draft_order ?? null;
+    const draftAt = row.draft_at === undefined ? defaultDraftAt(row.event_date) : row.draft_at;
+    if (!row.is_championship && !draftOrder) {
+      const players = await all(client, "SELECT * FROM players ORDER BY sort_order, id");
+      const plan = resolveDraftPlan(players, { seed: draftSeed });
+      draftSeed = plan.draft_seed;
+      draftOrder = plan.draft_order;
+    }
+    return { draft_seed: draftSeed, draft_order: draftOrder, draft_at: draftAt };
+  }
+
   async function updateRow(table, id, fields, allowed) {
     const keys = Object.keys(fields).filter((key) => allowed.has(key));
     if (!keys.length) return;
@@ -247,12 +279,14 @@ export function createRepo(client) {
       return get(client, "SELECT * FROM events WHERE league_number = ?", [number]);
     },
     async insertEvent(row) {
+      const draft = await draftFieldsForInsert(row);
       const result = await exec(
         client,
         `INSERT INTO events (
           league_number, slug, name, event_date, venue, early_prelims, prelims_time,
-          main_card_time, starts_at, phase, card_notes, sources, is_championship, captains_locked
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          main_card_time, starts_at, phase, card_notes, sources, is_championship, captains_locked,
+          draft_seed, draft_order, draft_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.league_number,
           row.slug,
@@ -268,6 +302,9 @@ export function createRepo(client) {
           row.sources ?? null,
           row.is_championship ? 1 : 0,
           row.captains_locked ? 1 : 0,
+          draft.draft_seed,
+          draft.draft_order,
+          draft.draft_at,
         ],
       );
       return insertId(result);
@@ -292,8 +329,35 @@ export function createRepo(client) {
           "sources",
           "is_championship",
           "captains_locked",
+          "draft_seed",
+          "draft_order",
+          "draft_at",
         ]),
       );
+    },
+    async fillEmptyDraft(id, fields) {
+      if (fields.draft_order) {
+        await exec(
+          client,
+          `UPDATE events
+           SET draft_seed = COALESCE(draft_seed, ?), draft_order = ?
+           WHERE id = ? AND draft_order IS NULL`,
+          [fields.draft_seed ?? null, fields.draft_order, id],
+        );
+      } else if (fields.draft_seed) {
+        await exec(
+          client,
+          "UPDATE events SET draft_seed = ? WHERE id = ? AND draft_seed IS NULL",
+          [fields.draft_seed, id],
+        );
+      }
+      if (fields.draft_at) {
+        await exec(
+          client,
+          "UPDATE events SET draft_at = ? WHERE id = ? AND draft_at IS NULL",
+          [fields.draft_at, id],
+        );
+      }
     },
     listBouts() {
       return all(client, "SELECT * FROM bouts ORDER BY event_id, bout_order, id");

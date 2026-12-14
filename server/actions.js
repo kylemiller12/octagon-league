@@ -1,11 +1,11 @@
 import { buildBoard } from "./board.js";
-import { slotsForEvent } from "./draft.js";
+import { resolveDraftPlan, slotsForEvent } from "./draft.js";
 import { HttpError } from "./errors.js";
 import { hashPin } from "./auth.js";
 import { transaction } from "./db.js";
 import { eventsFromPayload, importEvent } from "./seed.js";
 import { normalizeSettings } from "./scoring.js";
-import { chicagoStart, slugify } from "./time.js";
+import { chicagoStart, parseDraftAt, requireDraftAt, slugify } from "./time.js";
 
 export function createActions(repo) {
   async function mustEvent(id) {
@@ -36,10 +36,24 @@ export function createActions(repo) {
     await repo.updateEvent(eventId, { phase: ready ? "ready" : "captains" });
   }
 
-  async function assertDraftOpen(event) {
-    if (event.phase !== "draft") throw new HttpError(400, "The draft is not open.");
-    const { blocked } = await plan(event);
+  async function assertCanPick(event) {
+    if (event.phase !== "draft" && event.phase !== "setup") {
+      throw new HttpError(400, "The draft is not open.");
+    }
+    const { slots, blocked } = await plan(event);
     if (blocked) throw new HttpError(400, blocked);
+    const picks = await repo.picksForEvent(event.id);
+    if (!picks.length && draftStillScheduled(event)) {
+      throw new HttpError(400, "The draft is not open yet.");
+    }
+    if (event.phase === "setup") {
+      const fighters = (await repo.listBouts()).filter((bout) => bout.event_id === event.id).length * 2;
+      if (fighters < slots.length) {
+        throw new HttpError(400, `Need ${slots.length} fighters. This card has ${fighters}.`);
+      }
+      await repo.updateEvent(event.id, { phase: "draft" });
+    }
+    return slots;
   }
 
   async function takenGuard(eventId, bout, side, exceptPickNumber) {
@@ -90,6 +104,16 @@ export function createActions(repo) {
         const main = optionalText(body.mainCardTime, 40);
         const slugBase = slugify(name);
         const slug = await repo.getEventBySlug(slugBase) ? `${slugBase}-${leagueNumber}` : slugBase;
+        const championship = Boolean(body.isChampionship);
+        const suppliedOrder = body.draftOrder || body.draft_order;
+        const suppliedSeed = body.draftSeed || body.draft_seed;
+        if (suppliedOrder && !suppliedSeed) throw new HttpError(400, "A draft order needs its seed.");
+        const plan = championship
+          ? { draft_seed: null, draft_order: null }
+          : resolveDraftPlan(await repo.getPlayers(), {
+              seed: suppliedSeed,
+              order: suppliedOrder,
+            });
         const id = await repo.insertEvent({
           league_number: leagueNumber,
           slug,
@@ -103,8 +127,11 @@ export function createActions(repo) {
           phase: "setup",
           card_notes: optionalText(body.cardNotes, 2000),
           sources: null,
-          is_championship: body.isChampionship ? 1 : 0,
+          is_championship: championship ? 1 : 0,
           captains_locked: 0,
+          draft_seed: plan.draft_seed,
+          draft_order: plan.draft_order,
+          draft_at: draftTime(body.draftAtLocal ?? body.draftAt ?? body.draft_at, eventDate),
         });
         return id;
       });
@@ -132,6 +159,14 @@ export function createActions(repo) {
         if (body.isChampionship !== undefined) {
           if (picks.length) throw new HttpError(400, "Final status is locked after the first pick.");
           fields.is_championship = body.isChampionship ? 1 : 0;
+          if (!body.isChampionship && !event.draft_order) {
+            const plan = resolveDraftPlan(await repo.getPlayers(), {});
+            fields.draft_seed = plan.draft_seed;
+            fields.draft_order = plan.draft_order;
+          }
+        }
+        if (body.draftAt !== undefined || body.draftAtLocal !== undefined || body.draft_at !== undefined) {
+          fields.draft_at = strictDraftTime(body.draftAtLocal ?? body.draftAt ?? body.draft_at);
         }
         const date = fields.event_date || event.event_date;
         const main = fields.main_card_time !== undefined ? fields.main_card_time : event.main_card_time;
@@ -233,6 +268,43 @@ export function createActions(repo) {
       });
     },
 
+    startDraftEarly(eventId) {
+      return transaction(repo.db, async () => {
+        const event = await mustEvent(eventId);
+        if ((await repo.picksForEvent(event.id)).length) {
+          throw new HttpError(400, "This draft has already started.");
+        }
+        if (event.phase !== "setup" && event.phase !== "draft") {
+          throw new HttpError(400, "This draft is already finished.");
+        }
+        const { slots, blocked } = await plan(event);
+        if (blocked) throw new HttpError(400, blocked);
+        const fighters = (await repo.listBouts()).filter((bout) => bout.event_id === event.id).length * 2;
+        if (fighters < slots.length) {
+          throw new HttpError(400, `Need ${slots.length} fighters. This card has ${fighters}.`);
+        }
+        await repo.updateEvent(event.id, {
+          phase: "draft",
+          draft_at: new Date(Date.now() - 1000).toISOString(),
+        });
+      });
+    },
+
+    reshuffle(eventId) {
+      return transaction(repo.db, async () => {
+        const event = await mustEvent(eventId);
+        if (event.is_championship) throw new HttpError(400, "The final order comes from the standings.");
+        if ((await repo.picksForEvent(event.id)).length) {
+          throw new HttpError(400, "Reshuffle is locked after the first pick.");
+        }
+        const plan = resolveDraftPlan(await repo.getPlayers(), {});
+        await repo.updateEvent(event.id, {
+          draft_seed: plan.draft_seed,
+          draft_order: plan.draft_order,
+        });
+      });
+    },
+
     resetDraft(eventId, confirm) {
       return transaction(repo.db, async () => {
         const event = await mustEvent(eventId);
@@ -245,8 +317,7 @@ export function createActions(repo) {
     makePick(actor, eventId, body) {
       return transaction(repo.db, async () => {
         const event = await mustEvent(eventId);
-        await assertDraftOpen(event);
-        const { slots } = await plan(event);
+        const slots = await assertCanPick(event);
         const picks = await repo.picksForEvent(event.id);
         const slot = slots.find((item) => !picks.some((pick) => pick.pick_number === item.pick));
         if (!slot) throw new HttpError(400, "The draft is already full.");
@@ -261,6 +332,10 @@ export function createActions(repo) {
       return transaction(repo.db, async () => {
         const event = await mustEvent(eventId);
         if (event.phase === "final") throw new HttpError(400, "Reopen the event before editing picks.");
+        const picks = await repo.picksForEvent(event.id);
+        if (!picks.length && draftStillScheduled(event)) {
+          throw new HttpError(400, "The draft is not open yet.");
+        }
         const { slots, blocked } = await plan(event);
         if (blocked) throw new HttpError(400, blocked);
         const slot = slots.find((item) => item.pick === Number(pickNumber));
@@ -500,6 +575,28 @@ function positiveInt(value, label) {
     throw new HttpError(400, `${label} must be a positive integer.`);
   }
   return number;
+}
+
+function draftStillScheduled(event) {
+  if (!event.draft_at) return false;
+  const at = Date.parse(event.draft_at);
+  return Number.isFinite(at) && at > Date.now();
+}
+
+function draftTime(value, eventDate) {
+  try {
+    return parseDraftAt(value, eventDate);
+  } catch (error) {
+    throw new HttpError(400, error.message);
+  }
+}
+
+function strictDraftTime(value) {
+  try {
+    return requireDraftAt(value);
+  } catch (error) {
+    throw new HttpError(400, error.message);
+  }
 }
 
 function requireDate(value) {
