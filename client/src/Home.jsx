@@ -1,8 +1,8 @@
 import { useLeague } from "./league.jsx";
-import { Countdown, FinalBanner, formatDate, phaseLabel } from "./ui.jsx";
+import { Countdown, FinalBanner, formatDate, formatWhen, phaseLabel } from "./ui.jsx";
 
 export function Home({ go }) {
-  const { me, board, event, setEventId } = useLeague();
+  const { me, board, event, setEventId, load } = useLeague();
   if (!event) return <p className="quiet">No card yet.</p>;
   const row = board.standings.find((item) => item.playerId === me.id);
   const roster = event.draft.slots.filter((slot) => slot.playerId === me.id && slot.fighter);
@@ -35,6 +35,13 @@ export function Home({ go }) {
         <h1>{event.name}</h1>
         <p className="meta">{formatDate(event.eventDate)}</p>
         {event.venue ? <p className="meta">{event.venue}</p> : null}
+        {event.draft.status !== "complete" && event.draftAt ? (
+          <>
+            <p className="meta">Draft · {formatWhen(event.draftAt)}</p>
+            <Countdown iso={event.draftAt} label="Countdown to the draft" done="Draft is open" onDone={() => load().catch(() => {})} />
+            {event.startsAt ? <p className="meta">Main card · {formatWhen(event.startsAt)}</p> : null}
+          </>
+        ) : null}
         <Countdown iso={event.startsAt} />
         <ul className="times">
           {event.earlyPrelims ? <li><span>Early prelims</span><b>{event.earlyPrelims}</b></li> : null}

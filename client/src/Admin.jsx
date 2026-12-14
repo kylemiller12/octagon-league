@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLeague } from "./league.jsx";
-import { EventSelect, phaseLabel } from "./ui.jsx";
+import { chicagoLocalInput, EventSelect, phaseLabel } from "./ui.jsx";
 
 const FIELDS = [
   ["win", "Win"],
@@ -26,6 +26,11 @@ export function Admin() {
   const [bout, setBout] = useState(blankBout());
   const [raw, setRaw] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [draftLocal, setDraftLocal] = useState("");
+
+  useEffect(() => {
+    setDraftLocal(chicagoLocalInput(event?.draftAt));
+  }, [event?.id, event?.draftAt]);
 
   useEffect(() => {
     if (!settings && board.settings) setSettings(board.settings);
@@ -132,8 +137,35 @@ export function Admin() {
           <h2>This card</h2>
           <EventSelect events={board.events} event={event} setEventId={setEventId} />
           <p className="meta">{phaseLabel(event)} · event {event.leagueNumber}</p>
+          {event.draft.order?.length ? <p className="order-line">Order: {event.draft.order.join(", ")}</p> : null}
+          {event.draft.seed ? <p className="seed-line">Seed {event.draft.seed}</p> : null}
+          {event.draft.status === "complete" ? null : (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              run(() => act(`/api/admin/events/${event.id}`, { method: "PUT", body: { draftAtLocal: draftLocal } }));
+            }}>
+              <label>
+                <span>Draft time (Chicago)</span>
+                <input type="datetime-local" value={draftLocal} onChange={(e) => setDraftLocal(e.target.value)} />
+              </label>
+              <button type="submit">Save draft time</button>
+            </form>
+          )}
           <div className="admin-actions">
-            {event.phase === "setup" ? <button type="button" className="primary" onClick={() => run(() => act(`/api/admin/events/${event.id}/open-draft`))}>Open draft</button> : null}
+            {event.draft.status === "scheduled" ? <button type="button" className="primary" onClick={() => run(() => act(`/api/admin/events/${event.id}/start-draft`))}>Start draft early</button> : null}
+            {event.phase === "setup" && event.draft.status === "not_started" ? <button type="button" className="primary" onClick={() => run(() => act(`/api/admin/events/${event.id}/open-draft`))}>Open draft</button> : null}
+            {!event.isChampionship && !event.draft.slots.some((slot) => slot.fighter) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm("Draw a new draft order? This replaces the seed.")) {
+                    run(() => act(`/api/admin/events/${event.id}/reshuffle`));
+                  }
+                }}
+              >
+                Reshuffle order
+              </button>
+            ) : null}
             {event.draft.status === "complete" && !event.captainsLocked ? <button type="button" onClick={() => run(() => act(`/api/admin/events/${event.id}/lock-captains`))}>Lock captains</button> : null}
             {event.night.complete && event.phase !== "final" ? <button type="button" className="primary" onClick={() => run(() => act(`/api/admin/events/${event.id}/finalize`))}>Close the night</button> : null}
             {event.phase === "final" ? <button type="button" onClick={() => run(() => act(`/api/admin/events/${event.id}/reopen`))}>Reopen night</button> : null}

@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { useLeague } from "./league.jsx";
-import { EventSelect, groupBouts, phaseLabel } from "./ui.jsx";
+import { Countdown, EventSelect, formatWhen, groupBouts, phaseLabel } from "./ui.jsx";
 
 export function Draft() {
-  const { me, board, event, setEventId, act, run } = useLeague();
+  const { me, board, event, setEventId, act, run, load } = useLeague();
   const [query, setQuery] = useState("");
   const [replacing, setReplacing] = useState(null);
   const [forPlayer, setForPlayer] = useState(me.id);
@@ -37,8 +37,15 @@ export function Draft() {
         <p className="eyebrow">Draft board</p>
         <h1>{event.draft.status === "complete" ? "Draft complete" : clock ? `${clock.playerName} is on the clock` : phaseLabel(event)}</h1>
         {event.draft.blocked ? <p className="form-error">{event.draft.blocked}</p> : null}
+        {event.draftAt ? <p className="meta">Draft · {formatWhen(event.draftAt)}</p> : null}
+        {event.draft.status !== "complete" && event.draftAt ? (
+          <Countdown iso={event.draftAt} label="Countdown to the draft" done="Draft is open" onDone={() => load().catch(() => {})} />
+        ) : null}
+        {event.draft.order?.length ? <p className="order-line">Order: {event.draft.order.join(", ")}</p> : null}
+        {event.draft.seed ? <p className="seed-line">Seed {event.draft.seed}</p> : null}
         {canPick ? <p className="meta">{me.isAdmin && me.id !== clock.playerId ? `Picking for ${clock.playerName}.` : "Your pick. One fighter, and nobody else can take them."}</p> : null}
-        {event.draft.status === "not_started" ? <p className="quiet">The order is set. The commissioner opens the draft.</p> : null}
+        {event.draft.status === "scheduled" ? <p className="quiet">Picks open at the draft time. The commissioner can start it early.</p> : null}
+        {event.draft.status === "not_started" ? <p className="quiet">The order is set. The card needs the rest of its fights before picks open.</p> : null}
       </section>
 
       {showPicker ? (

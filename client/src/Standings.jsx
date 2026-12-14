@@ -25,7 +25,7 @@ export function Standings({ go }) {
       </ol>
       <button className="text-btn history-link" onClick={() => go("/history")}>Event history</button>
       <p className="rules">
-        Snake draft, three rounds, one fighter a round. Event N starts at seat (N−1) mod 6, and round 2 reverses.
+        Snake draft, three rounds, one fighter a round. Each card gets a new random order, proved by the seed on the draft board. Round 2 reverses.
         The captain's points count double. High score wins the night. Numbered events only. Fight Night cards are out.
       </p>
     </div>

@@ -3,7 +3,7 @@ import test from "node:test";
 import { WebSocket } from "ws";
 import { DEFAULT_PINS } from "../server/auth.js";
 import { createApp, ROOT } from "../server/app.js";
-import { draftSlots } from "../server/draft.js";
+import { draftSlots, seededShuffle } from "../server/draft.js";
 import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
@@ -87,6 +87,8 @@ test("seed, live draft, and scoring", async () => {
       sort_order: index,
     }))).map((slot) => slot.playerName);
     assert.deepEqual(event.draft.slots.map((slot) => slot.playerName), order);
+    assert.equal(event.draft.seed, null);
+    assert.deepEqual(event.draft.order, ["Kyle", "Danton", "Joseph", "Austin", "Jacob", "Raymond"]);
 
     for (const [name, fighters] of Object.entries(TEAMS)) {
       const roster = event.draft.slots.filter((slot) => slot.playerName === name);
@@ -122,6 +124,7 @@ test("seed, live draft, and scoring", async () => {
     });
     assert.equal(created.status, 200);
     const eventId = created.data.id;
+    let scheduled = created.data.board.events.find((row) => row.id === eventId);
     for (let i = 1; i <= 10; i += 1) {
       const added = await call(`/api/admin/events/${eventId}/bouts`, {
         method: "POST",
@@ -136,15 +139,36 @@ test("seed, live draft, and scoring", async () => {
         },
       });
       assert.equal(added.status, 200, added.data.error);
+      scheduled = added.data.board.events.find((row) => row.id === eventId);
     }
-    const opened = await call(`/api/admin/events/${eventId}/open-draft`, { method: "POST", cookie: kyle.cookie });
-    assert.equal(opened.data.board.events.find((row) => row.id === eventId).draft.onTheClock.playerName, "Danton");
+    assert.equal(scheduled.draft.status, "scheduled");
+    assert.equal(scheduled.draftAt, "2027-03-06T01:00:00.000Z");
+    assert.match(scheduled.draft.seed, /^[0-9a-f]{32}$/);
+    assert.deepEqual(
+      scheduled.draft.order,
+      seededShuffle(created.data.board.players.map((player) => player.name), scheduled.draft.seed),
+    );
+
+    const tooSoon = await call(`/api/events/${eventId}/pick`, {
+      method: "POST",
+      cookie: kyle.cookie,
+      body: { boutId: scheduled.bouts[0].id, side: "a" },
+    });
+    assert.equal(tooSoon.status, 400);
+    assert.match(tooSoon.data.error, /not open yet/);
+
+    const opened = await call(`/api/admin/events/${eventId}/start-draft`, { method: "POST", cookie: kyle.cookie });
+    const openedEvent = opened.data.board.events.find((row) => row.id === eventId);
+    assert.equal(openedEvent.draft.status, "open");
+    assert.equal(openedEvent.draft.onTheClock.playerName, scheduled.draft.order[0]);
+    assert.equal(openedEvent.draft.seed, scheduled.draft.seed);
 
     const joseph = await call("/api/login", { method: "POST", body: { name: "Joseph", pin: DEFAULT_PINS.Joseph } });
+    const otherCookie = openedEvent.draft.onTheClock.playerName === "Joseph" ? danton.cookie : joseph.cookie;
     const early = await call(`/api/events/${eventId}/pick`, {
       method: "POST",
-      cookie: joseph.cookie,
-      body: { boutId: opened.data.board.events.find((row) => row.id === eventId).bouts[0].id, side: "a" },
+      cookie: otherCookie,
+      body: { boutId: openedEvent.bouts[0].id, side: "a" },
     });
     assert.equal(early.status, 403);
 

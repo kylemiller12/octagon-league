@@ -8,6 +8,7 @@ import { createActions } from "./actions.js";
 import { checkPin, COOKIE, parseCookies, publicPlayer, readSessionId, signSession } from "./auth.js";
 import { buildBoard } from "./board.js";
 import { createRepo, openDatabase } from "./db.js";
+import { ensureDraftPlans } from "./draftPlan.js";
 import { HttpError } from "./errors.js";
 import { seedIfEmpty } from "./seed.js";
 
@@ -33,6 +34,7 @@ export function createApp({ dbPath, seedPath, sessionSecret } = {}) {
     repo = createRepo(client);
     actions = createActions(repo);
     await seedIfEmpty(repo, leagueJson);
+    await ensureDraftPlans(repo);
     return client;
   })();
 
@@ -61,8 +63,13 @@ export function createApp({ dbPath, seedPath, sessionSecret } = {}) {
     return me;
   }
 
+  async function prepareBoard() {
+    await ensureDraftPlans(repo);
+    return buildBoard(repo);
+  }
+
   async function publish() {
-    const board = await buildBoard(repo);
+    const board = await prepareBoard();
     const payload = JSON.stringify({ type: "state", board });
     for (const socket of clients) {
       if (socket.readyState === 1) socket.send(payload);
@@ -137,7 +144,7 @@ export function createApp({ dbPath, seedPath, sessionSecret } = {}) {
 
   app.get("/api/state", route(async (req, res) => {
     const me = await requireUser(req);
-    res.json({ me, board: await buildBoard(repo) });
+    res.json({ me, board: await prepareBoard() });
   }));
 
   app.post("/api/events/:id/pick", route(async (req, res) => {
@@ -193,6 +200,18 @@ export function createApp({ dbPath, seedPath, sessionSecret } = {}) {
   app.post("/api/admin/events/:id/open-draft", route(async (req, res) => {
     await requireAdmin(req);
     await actions.openDraft(req.params.id);
+    res.json({ board: await publish() });
+  }));
+
+  app.post("/api/admin/events/:id/start-draft", route(async (req, res) => {
+    await requireAdmin(req);
+    await actions.startDraftEarly(req.params.id);
+    res.json({ board: await publish() });
+  }));
+
+  app.post("/api/admin/events/:id/reshuffle", route(async (req, res) => {
+    await requireAdmin(req);
+    await actions.reshuffle(req.params.id);
     res.json({ board: await publish() });
   }));
 
@@ -313,7 +332,7 @@ export function createApp({ dbPath, seedPath, sessionSecret } = {}) {
           return;
         }
         clients.add(socket);
-        socket.send(JSON.stringify({ type: "state", board: await buildBoard(repo) }));
+        socket.send(JSON.stringify({ type: "state", board: await prepareBoard() }));
       })
       .catch(() => socket.close(1011, "boot"));
     socket.on("close", () => clients.delete(socket));

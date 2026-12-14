@@ -1,3 +1,36 @@
+export function defaultDraftAt(eventDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(eventDate || ""))) return null;
+  const [year, month, day] = eventDate.split("-").map(Number);
+  const previous = new Date(Date.UTC(year, month - 1, day));
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  const date = previous.toISOString().slice(0, 10);
+  return chicagoStart(date, "7:00 PM");
+}
+
+export function parseDraftAt(value, eventDate) {
+  if (value == null || String(value).trim() === "") return defaultDraftAt(eventDate);
+  const parsed = interpretDraftAt(value);
+  if (!parsed) throw new Error("Draft time is not a valid date.");
+  return parsed;
+}
+
+export function requireDraftAt(value) {
+  if (value == null || String(value).trim() === "") throw new Error("Draft time is required.");
+  const parsed = interpretDraftAt(value);
+  if (!parsed) throw new Error("Draft time is not a valid date.");
+  return parsed;
+}
+
+// A value with no timezone is a Chicago wall time. An ISO instant is kept.
+export function interpretDraftAt(value) {
+  const text = String(value).trim();
+  const local = text.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (local) return wallTimeToUtc(local[1], Number(local[2]), Number(local[3]), "America/Chicago");
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
 export function chicagoStart(date, timeLabel) {
   if (!date || !timeLabel) return null;
   const match = String(timeLabel).match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);

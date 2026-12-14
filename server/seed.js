@@ -1,8 +1,9 @@
 import { hashPin, DEFAULT_PINS } from "./auth.js";
 import { transaction } from "./db.js";
+import { resolveDraftPlan } from "./draft.js";
 import { HttpError } from "./errors.js";
 import { DEFAULT_SETTINGS } from "./scoring.js";
-import { chicagoStart, slugify } from "./time.js";
+import { chicagoStart, parseDraftAt, slugify } from "./time.js";
 
 export function settingsFromJson(scoring = {}) {
   const rounds = scoring.finish_round_bonus || {};
@@ -63,6 +64,33 @@ export async function importEvent(repo, raw) {
   const slugBase = raw.id && /^[a-z0-9-]+$/i.test(raw.id) ? String(raw.id).toLowerCase() : slugify(name);
   const slug = (await repo.getEventBySlug(slugBase)) ? `${slugBase}-${leagueNumber}` : slugBase;
   const championship = Boolean(raw.isChampionship || raw.is_championship);
+  const players = await repo.getPlayers();
+  const explicit = explicitDraft(raw);
+  let order = explicit.order;
+  const implied = roundOneFromSlots(raw.draft?.slots, players.length);
+  if (implied && order && order.length) {
+    const left = implied.map((name) => String(name).trim().toLowerCase());
+    const right = order.map((name) => String(name).trim().toLowerCase());
+    if (left.length === right.length && left.some((name, index) => name !== right[index])) {
+      throw new HttpError(400, "Draft slots do not match the draft order.");
+    }
+  }
+  if ((!order || !order.length) && implied) order = implied;
+  const historicalOrder = Boolean(order && order.length && !explicit.seed && explicit.draftAt == null);
+  let draftAt = null;
+  if (!historicalOrder) {
+    try {
+      draftAt = parseDraftAt(explicit.draftAt, eventDate);
+    } catch (error) {
+      throw new HttpError(400, error.message);
+    }
+  }
+  const plan = championship
+    ? { draft_seed: null, draft_order: null }
+    : resolveDraftPlan(players, {
+        seed: explicit.seed,
+        order: order && order.length ? order : undefined,
+      });
   const eventId = await repo.insertEvent({
     league_number: leagueNumber,
     slug,
@@ -78,6 +106,9 @@ export async function importEvent(repo, raw) {
     sources: Array.isArray(raw.sources) ? raw.sources.join("\n") : raw.sources || null,
     is_championship: championship,
     captains_locked: 0,
+    draft_seed: plan.draft_seed,
+    draft_order: plan.draft_order,
+    draft_at: draftAt,
   });
 
   const seen = new Set();
@@ -156,6 +187,29 @@ export function eventsFromPayload(payload) {
   if (payload && Array.isArray(payload.events)) return payload.events;
   if (payload && (payload.fights || payload.name)) return [payload];
   throw new HttpError(400, "JSON needs an event name and fights, or an events array.");
+}
+
+function explicitDraft(raw) {
+  const draft = raw.draft && typeof raw.draft === "object" ? raw.draft : {};
+  const seedRaw = firstDefined(raw.draftSeed, raw.draft_seed, draft.seed);
+  const orderRaw = firstDefined(raw.draftOrder, raw.draft_order, draft.order);
+  const atRaw = firstDefined(raw.draftAt, raw.draft_at, raw.draftAtLocal, draft.draftAt, draft.draft_at);
+  const seed = seedRaw == null || String(seedRaw).trim() === "" ? null : String(seedRaw).trim();
+  const order = Array.isArray(orderRaw) ? orderRaw : null;
+  return { seed, order, draftAt: atRaw ?? null };
+}
+
+function firstDefined(...values) {
+  return values.find((value) => value !== undefined);
+}
+
+function roundOneFromSlots(slots, count) {
+  if (!Array.isArray(slots) || !count) return null;
+  const roundOne = slots
+    .filter((slot) => Number(slot.round) === 1 && slot.player)
+    .sort((a, b) => Number(a.pick) - Number(b.pick));
+  if (roundOne.length < count) return null;
+  return roundOne.slice(0, count).map((slot) => slot.player);
 }
 
 function num(value, fallback) {
