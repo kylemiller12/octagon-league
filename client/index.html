@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070708" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Octagon League" />
+    <title>Octagon League</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+  </head>
+  <body>
+    <div id="root">
+      <main class="boot-fallback">
+        <p class="boot-mark">OL</p>
+        <h1>Octagon League</h1>
+        <p>Waking up the league…</p>
+      </main>
+    </div>
+    <style>
+      body { margin: 0; background: #070708; color: #f6f1e7; }
+      .boot-fallback {
+        min-height: 100vh; display: grid; align-content: center; justify-items: center;
+        gap: 10px; text-align: center; padding: 24px; font-family: Georgia, "Times New Roman", serif;
+      }
+      .boot-fallback h1 { margin: 0; font-size: 2rem; letter-spacing: 0.06em; text-transform: uppercase; }
+      .boot-mark {
+        width: 72px; height: 72px; margin: 0; display: grid; place-items: center;
+        background: #140406; color: #e6c15a; font-weight: 700; letter-spacing: 0.04em;
+        clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+        box-shadow: inset 0 0 0 3px #ff2d2d;
+      }
+      .boot-fallback p:last-child { color: #a39c92; margin: 0; }
+    </style>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

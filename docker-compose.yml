@@ -1,0 +1,15 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      DATA_DIR: /data
+      PORT: "8787"
+      SESSION_SECRET: ${SESSION_SECRET:-octagon-league-change-me}
+      TURSO_DATABASE_URL: ${TURSO_DATABASE_URL:-}
+      TURSO_AUTH_TOKEN: ${TURSO_AUTH_TOKEN:-}
+    volumes:
+      - octagon-data:/data
+volumes:
+  octagon-data:
